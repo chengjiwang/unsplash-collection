@@ -33,6 +33,12 @@ Each handler is `async (req, res, next): Promise<void>` with the whole body in `
 - Inputs are validated by `schemas/unsplashSchemas.ts` before reaching the upstream URL: `:id` must match `[A-Za-z0-9_-]{1,64}`, `page` ≥ 1, `per_page` 1–30; otherwise 400. Keep `encodeURIComponent` on any param placed in an upstream path.
 - The download route first calls Unsplash's `/photos/:id/download`, which Unsplash's API guidelines require for download tracking. It then fetches the returned URL and sends the bytes back as an attachment, always named `<id>.jpg`.
 
+## Rate limiting & security headers
+
+- `helmet()` is applied globally in `app.ts`. Its default `Cross-Origin-Resource-Policy: same-origin` is fine because the frontend only calls the API via axios (CORS mode). If something ever loads a backend URL directly (e.g. `<img src>`), loosen it.
+- Limiters live in `middlewares/rateLimit.ts` (in-memory, per IP, `429 { error }`): `loginLimiter` (10 failed / 15 min), `registerLimiter` (5 / hour), `unsplashLimiter` (100 / 15 min, mounted on the whole `/api/unsplash` router). On Vercel each instance keeps its own counter, so these only stop crude abuse.
+- `trust proxy` is set to `1` only in production (Vercel's proxy). Without it every request shares the proxy's IP and one counter.
+
 ## Environment variables
 
 - `src/lib/env.ts` loads `dotenv` and parses `process.env` with Zod once, at import time; a missing or malformed variable throws on startup (the error lists names and reasons, never values). Read config as `env.X` — don't touch `process.env` elsewhere in `src/`. Add any new variable to the schema.
