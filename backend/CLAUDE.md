@@ -9,6 +9,7 @@ Backend-specific notes. Commands, env vars, routing layout, the Prisma client lo
 - `tsconfig.json` sets `noEmit: true` (required by `allowImportingTsExtensions`), so `tsc` in `pnpm build` is **type-check only**. Nothing is ever written to `dist/`, which means `pnpm start` (`node dist/server.js`) doesn't work as configured. The only part of `build` that produces output is `prisma:bundle`, which writes `generated/prisma/client.js`. Use `pnpm dev` locally, and `npx tsc -p .` for a standalone type-check.
 - `pnpm lint` runs `typescript-eslint`'s `recommendedTypeChecked` (flat config in `eslint.config.js`). It still reports a handful of pre-existing errors, so it isn't clean yet.
 - New dependencies that need install scripts (e.g. Prisma, esbuild) must be listed under `onlyBuiltDependencies` in `pnpm-workspace.yaml`, or pnpm 10 skips their scripts.
+- Vercel (`@vercel/node`) type-checks again with its own language service, which resolves modules without an ESM mode, so it can fail even when local `tsc` passes. A package whose `exports` has no `types` condition (e.g. `helmet`) resolves to its `.d.cts`, and a default import then types as the whole CJS namespace (TS2349). `app.ts` casts `helmet` for this reason.
 - Express 5 types `req.params` loosely, so controllers wrap values in `String(req.params['id'])`.
 
 ## Controller conventions
@@ -29,18 +30,33 @@ Each handler is `async (req, res, next): Promise<void>` with the whole body in `
 
 ## Unsplash proxy
 
-- Every handler re-reads `UNSPLASH_ACCESS_KEY` and returns a 500 if it's missing. Requests send `Authorization: Client-ID …` and `Accept-Version: v1`. Search defaults to `per_page=10`.
+- All requests share the module-level `UNSPLASH_HEADERS` (`Authorization: Client-ID …`, `Accept-Version: v1`), built from `env.UNSPLASH_ACCESS_KEY`. Search defaults to `per_page=10`.
 - Inputs are validated by `schemas/unsplashSchemas.ts` before reaching the upstream URL: `:id` must match `[A-Za-z0-9_-]{1,64}`, `page` ≥ 1, `per_page` 1–30; otherwise 400. Keep `encodeURIComponent` on any param placed in an upstream path.
+- Every upstream `fetch` carries `signal: AbortSignal.timeout(...)`: 8 s for API calls (below the frontend axios 10 s timeout), 30 s for the original-image fetch (the frontend download has no timeout). A `TimeoutError` → `504 { error }` via `handleFetchError`; other errors go to `next(err)`. The timeout also covers reading the body, so the download sets its headers only after `arrayBuffer()` resolves.
+- Successful `search` and `photos/:id` responses set `Cache-Control: public, s-maxage=300, stale-while-revalidate=600` for Vercel's edge cache (they don't depend on the user). Set it only on success, never on errors, and never on the download route (Unsplash requires the tracking call on every download).
 - The download route first calls Unsplash's `/photos/:id/download`, which Unsplash's API guidelines require for download tracking. It then fetches the returned URL and sends the bytes back as an attachment, always named `<id>.jpg`.
+
+## Rate limiting & security headers
+
+- `helmet()` is applied globally in `app.ts`. Its default `Cross-Origin-Resource-Policy: same-origin` is fine because the frontend only calls the API via axios (CORS mode). If something ever loads a backend URL directly (e.g. `<img src>`), loosen it.
+- Limiters live in `middlewares/rateLimit.ts` (in-memory, per IP, `429 { error }`): `loginLimiter` (10 failed / 15 min), `registerLimiter` (5 / hour), `unsplashLimiter` (100 / 15 min, mounted on the whole `/api/unsplash` router). On Vercel each instance keeps its own counter, so these only stop crude abuse.
+- `trust proxy` is set to `1` only in production (Vercel's proxy). Without it every request shares the proxy's IP and one counter.
+
+## Environment variables
+
+- `src/lib/env.ts` loads `dotenv` and parses `process.env` with Zod once, at import time; a missing or malformed variable throws on startup (the error lists names and reasons, never values). Read config as `env.X` — don't touch `process.env` elsewhere in `src/`. Add any new variable to the schema.
+- Rules worth knowing: `JWT_SECRET` ≥ 32 chars; `JWT_EXPIRES_IN` must carry a unit (`7d`, `12h`), because jsonwebtoken reads a bare numeric string as milliseconds; `FRONTEND_URL` must be a bare origin (no path or trailing slash) or CORS won't match; `DATABASE_URL` must be a `postgres://`/`postgresql://` URL.
+- `prisma.config.ts` (used by the Prisma CLI) still reads `process.env` directly, so `prisma generate` keeps working at build time without the runtime variables.
 
 ## Auth details
 
-- `JWT_SECRET` is non-null-asserted, so if it's missing, signing and verification throw at request time rather than at startup.
-- The cookie `maxAge` is hard-coded to 7 days in `lib/auth.ts`, separately from `JWT_EXPIRES_IN`. Keep the two in sync if you change either.
-- `logout` calls `res.clearCookie('token')` without the `sameSite: 'none'` / `secure` options used when the cookie is set. In the cross-site production setup that may fail to clear it. The frontend mainly relies on the Bearer token in `localStorage` anyway.
+- **Bearer only, no cookies.** Don't reintroduce cookie auth: in production it would need `SameSite=None` (cross-site Vercel domains), which reopens CSRF. The frontend axios client has no `withCredentials`. CORS still sets `credentials: true` only so the previous frontend build (which sent `withCredentials`) keeps working during the simultaneous Vercel deploy — remove it in a follow-up (TODO in `app.ts`).
+- Token handling lives in `lib/auth.ts`: `signToken` / `verifyToken` both pin `HS256`; `verifyToken` validates the payload with Zod and returns `userId` or `null`. Token lifetime comes only from `JWT_EXPIRES_IN`.
+- `AuthSchema` (in `authController.ts`) trims + lowercases `email` before validating, and limits `password` to 8 chars – 72 **bytes** (bcrypt ignores anything past 72 bytes). Emails in the DB are therefore always lowercase (migration `20261129000000_normalize_user_emails` converted existing rows).
+- `login` always runs `bcrypt.compare`, against `DUMMY_PASSWORD_HASH` when the email doesn't exist, so response time doesn't reveal whether an account exists. If you change `BCRYPT_ROUNDS`, regenerate the dummy hash with the same cost. `register` still answers `Email already in use`, which does reveal existence; accepted for this project.
 
 ## Database / migrations
 
 - Cascade is only partial: `User → Collection` uses `onDelete: Cascade`, but `CollectionImage → Collection` doesn't. Deleting a collection (no endpoint exists yet) needs a schema change or must delete its images first.
 - `20260521000000_add_users_auth` is a hand-edited migration with a data step: it assigns legacy collections to a placeholder `default@example.com` user whose `password_hash` is empty. Write any future migration that touches existing rows the same way: edit the SQL produced by `prisma migrate dev --create-only` before applying it.
-- `server.ts` only logs DB connection failures and doesn't exit. `unhandledRejection` and `uncaughtException` are also logged without exiting. Because the process stays up, a bad `DATABASE_URL` shows up as 500s on requests rather than as a crash.
+- `server.ts` only logs DB connection failures and doesn't exit. `unhandledRejection` and `uncaughtException` are also logged without exiting. Because the process stays up, a `DATABASE_URL` that is well-formed but unreachable (wrong host or password) shows up as 500s on requests rather than as a crash. A missing or malformed one is caught at startup by `env.ts`.
