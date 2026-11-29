@@ -9,6 +9,7 @@ Backend-specific notes. Commands, env vars, routing layout, the Prisma client lo
 - `tsconfig.json` sets `noEmit: true` (required by `allowImportingTsExtensions`), so `tsc` in `pnpm build` is **type-check only**. Nothing is ever written to `dist/`, which means `pnpm start` (`node dist/server.js`) doesn't work as configured. The only part of `build` that produces output is `prisma:bundle`, which writes `generated/prisma/client.js`. Use `pnpm dev` locally, and `npx tsc -p .` for a standalone type-check.
 - `pnpm lint` runs `typescript-eslint`'s `recommendedTypeChecked` (flat config in `eslint.config.js`). It still reports a handful of pre-existing errors, so it isn't clean yet.
 - New dependencies that need install scripts (e.g. Prisma, esbuild) must be listed under `onlyBuiltDependencies` in `pnpm-workspace.yaml`, or pnpm 10 skips their scripts.
+- Vercel (`@vercel/node`) type-checks again with its own language service, which resolves modules without an ESM mode, so it can fail even when local `tsc` passes. A package whose `exports` has no `types` condition (e.g. `helmet`) resolves to its `.d.cts`, and a default import then types as the whole CJS namespace (TS2349). `app.ts` casts `helmet` for this reason.
 - Express 5 types `req.params` loosely, so controllers wrap values in `String(req.params['id'])`.
 
 ## Controller conventions
