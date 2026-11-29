@@ -31,6 +31,8 @@ Each handler is `async (req, res, next): Promise<void>` with the whole body in `
 
 - All requests share the module-level `UNSPLASH_HEADERS` (`Authorization: Client-ID …`, `Accept-Version: v1`), built from `env.UNSPLASH_ACCESS_KEY`. Search defaults to `per_page=10`.
 - Inputs are validated by `schemas/unsplashSchemas.ts` before reaching the upstream URL: `:id` must match `[A-Za-z0-9_-]{1,64}`, `page` ≥ 1, `per_page` 1–30; otherwise 400. Keep `encodeURIComponent` on any param placed in an upstream path.
+- Every upstream `fetch` carries `signal: AbortSignal.timeout(...)`: 8 s for API calls (below the frontend axios 10 s timeout), 30 s for the original-image fetch (the frontend download has no timeout). A `TimeoutError` → `504 { error }` via `handleFetchError`; other errors go to `next(err)`. The timeout also covers reading the body, so the download sets its headers only after `arrayBuffer()` resolves.
+- Successful `search` and `photos/:id` responses set `Cache-Control: public, s-maxage=300, stale-while-revalidate=600` for Vercel's edge cache (they don't depend on the user). Set it only on success, never on errors, and never on the download route (Unsplash requires the tracking call on every download).
 - The download route first calls Unsplash's `/photos/:id/download`, which Unsplash's API guidelines require for download tracking. It then fetches the returned URL and sends the bytes back as an attachment, always named `<id>.jpg`.
 
 ## Rate limiting & security headers

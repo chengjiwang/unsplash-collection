@@ -8,10 +8,15 @@ const apiClient = axios.create({
   timeout: 10000,
 })
 
+// /api/unsplash/* 是公開端點，後端不驗證 token。
+// 不帶 Authorization，Vercel CDN 才會快取回應（帶了 Authorization 的請求不快取）
+const PUBLIC_PREFIXES = ['/api/unsplash/']
+
 apiClient.interceptors.request.use((config) => {
   const authStore = useAuthStore()
+  const isPublic = PUBLIC_PREFIXES.some((prefix) => config.url?.startsWith(prefix))
 
-  if (authStore.token) {
+  if (authStore.token && !isPublic) {
     config.headers.Authorization = `Bearer ${authStore.token}`
   }
 

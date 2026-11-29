@@ -46,6 +46,13 @@ describe('apiClient', () => {
     expect(res.config.headers.Authorization).toBeUndefined()
   })
 
+  it('omits Authorization on public /api/unsplash/* requests even when logged in', async () => {
+    useAuthStore().setAuth({ id: 'u1', email: 'a@b.com' }, 'jwt')
+
+    const res = await apiClient.get('/api/unsplash/search', { params: { query: 'cat' } })
+    expect(res.config.headers.Authorization).toBeUndefined()
+  })
+
   it('on 401 logs out, clears the query cache and redirects to login', async () => {
     const authStore = useAuthStore()
     authStore.setAuth({ id: 'u1', email: 'a@b.com' }, 'jwt')
