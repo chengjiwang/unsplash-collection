@@ -1,6 +1,7 @@
 import cookieParser from 'cookie-parser';
 import cors from 'cors';
 import express from 'express';
+import { env } from './lib/env.js';
 import errorHandler from './middlewares/errorHandler.js';
 import authRouter from './routes/auth.js';
 import collectionsRouter from './routes/collections.js';
@@ -10,7 +11,7 @@ const app = express();
 
 app.use(
   cors({
-    origin: process.env['FRONTEND_URL'],
+    origin: env.FRONTEND_URL,
     credentials: true,
   })
 );

@@ -19,7 +19,7 @@ Run commands inside `backend/` or `frontend/` respectively.
 - `pnpm prisma migrate dev --name <name>` — create/apply a migration; `pnpm prisma generate` after schema edits
 - No backend test suite exists.
 
-Required env (`backend/.env`): `DATABASE_URL`, `JWT_SECRET`, `UNSPLASH_ACCESS_KEY`, `FRONTEND_URL` (CORS origin); optional `JWT_EXPIRES_IN` (default `7d`), `PORT`, `NODE_ENV`.
+Required env (`backend/.env`): `DATABASE_URL`, `JWT_SECRET` (≥ 32 chars), `UNSPLASH_ACCESS_KEY`, `FRONTEND_URL` (CORS origin, no trailing slash); optional `JWT_EXPIRES_IN` (default `7d`), `PORT`, `NODE_ENV`. All are validated at startup by `src/lib/env.ts`; the server refuses to start if any is missing or invalid.
 
 **Frontend** (`frontend/`)
 - `pnpm dev` — Vite dev server

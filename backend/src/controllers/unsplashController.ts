@@ -3,8 +3,13 @@ import {
   PhotoIdSchema,
   SearchQuerySchema,
 } from '../schemas/unsplashSchemas.js';
+import { env } from '../lib/env.js';
 
 const UNSPLASH_API_BASE = 'https://api.unsplash.com';
+const UNSPLASH_HEADERS = {
+  Authorization: `Client-ID ${env.UNSPLASH_ACCESS_KEY}`,
+  'Accept-Version': 'v1',
+};
 
 /**
  * Translate a failed upstream (Unsplash / image CDN) response into a status
@@ -15,7 +20,7 @@ const UNSPLASH_API_BASE = 'https://api.unsplash.com';
 const sendUpstreamError = (
   res: Response,
   upstream: globalThis.Response,
-  context: string,
+  context: string
 ): void => {
   const rateLimited =
     upstream.status === 429 ||
@@ -42,19 +47,13 @@ const sendUpstreamError = (
 export const searchPhotos = async (
   req: Request,
   res: Response,
-  next: NextFunction,
+  next: NextFunction
 ): Promise<void> => {
   try {
-    const accessKey = process.env.UNSPLASH_ACCESS_KEY;
-    if (!accessKey) {
-      res.status(500).json({ error: 'Unsplash API key not configured' });
-      return;
-    }
-
     const parsed = SearchQuerySchema.safeParse(req.query);
     if (!parsed.success) {
       const queryInvalid = parsed.error.issues.some(
-        (issue) => issue.path[0] === 'query',
+        (issue) => issue.path[0] === 'query'
       );
       res.status(400).json({
         error: queryInvalid
@@ -75,11 +74,8 @@ export const searchPhotos = async (
     const response = await fetch(
       `${UNSPLASH_API_BASE}/search/photos?${params.toString()}`,
       {
-        headers: {
-          Authorization: `Client-ID ${accessKey}`,
-          'Accept-Version': 'v1',
-        },
-      },
+        headers: UNSPLASH_HEADERS,
+      }
     );
 
     if (!response.ok) {
@@ -97,15 +93,9 @@ export const searchPhotos = async (
 export const getPhoto = async (
   req: Request,
   res: Response,
-  next: NextFunction,
+  next: NextFunction
 ): Promise<void> => {
   try {
-    const accessKey = process.env.UNSPLASH_ACCESS_KEY;
-    if (!accessKey) {
-      res.status(500).json({ error: 'Unsplash API key not configured' });
-      return;
-    }
-
     const parsedId = PhotoIdSchema.safeParse(req.params['id']);
     if (!parsedId.success) {
       res.status(400).json({ error: 'Invalid photo id' });
@@ -116,11 +106,8 @@ export const getPhoto = async (
     const response = await fetch(
       `${UNSPLASH_API_BASE}/photos/${encodeURIComponent(id)}`,
       {
-        headers: {
-          Authorization: `Client-ID ${accessKey}`,
-          'Accept-Version': 'v1',
-        },
-      },
+        headers: UNSPLASH_HEADERS,
+      }
     );
 
     if (!response.ok) {
@@ -138,15 +125,9 @@ export const getPhoto = async (
 export const downloadPhoto = async (
   req: Request,
   res: Response,
-  next: NextFunction,
+  next: NextFunction
 ): Promise<void> => {
   try {
-    const accessKey = process.env.UNSPLASH_ACCESS_KEY;
-    if (!accessKey) {
-      res.status(500).json({ error: 'Unsplash API key not configured' });
-      return;
-    }
-
     const parsedId = PhotoIdSchema.safeParse(req.params['id']);
     if (!parsedId.success) {
       res.status(400).json({ error: 'Invalid photo id' });
@@ -158,11 +139,8 @@ export const downloadPhoto = async (
     const trackResponse = await fetch(
       `${UNSPLASH_API_BASE}/photos/${encodeURIComponent(id)}/download`,
       {
-        headers: {
-          Authorization: `Client-ID ${accessKey}`,
-          'Accept-Version': 'v1',
-        },
-      },
+        headers: UNSPLASH_HEADERS,
+      }
     );
 
     if (!trackResponse.ok) {

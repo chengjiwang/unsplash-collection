@@ -1,5 +1,6 @@
 import { NextFunction, Request, Response } from 'express';
 import jwt from 'jsonwebtoken';
+import { env } from '../lib/env.js';
 
 export const authenticate = (
   req: Request,
@@ -15,7 +16,7 @@ export const authenticate = (
     return;
   }
   try {
-    const payload = jwt.verify(token, process.env['JWT_SECRET']!) as {
+    const payload = jwt.verify(token, env.JWT_SECRET) as {
       userId: string;
     };
     req.userId = payload.userId;

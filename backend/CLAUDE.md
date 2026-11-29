@@ -29,13 +29,18 @@ Each handler is `async (req, res, next): Promise<void>` with the whole body in `
 
 ## Unsplash proxy
 
-- Every handler re-reads `UNSPLASH_ACCESS_KEY` and returns a 500 if it's missing. Requests send `Authorization: Client-ID …` and `Accept-Version: v1`. Search defaults to `per_page=10`.
+- All requests share the module-level `UNSPLASH_HEADERS` (`Authorization: Client-ID …`, `Accept-Version: v1`), built from `env.UNSPLASH_ACCESS_KEY`. Search defaults to `per_page=10`.
 - Inputs are validated by `schemas/unsplashSchemas.ts` before reaching the upstream URL: `:id` must match `[A-Za-z0-9_-]{1,64}`, `page` ≥ 1, `per_page` 1–30; otherwise 400. Keep `encodeURIComponent` on any param placed in an upstream path.
 - The download route first calls Unsplash's `/photos/:id/download`, which Unsplash's API guidelines require for download tracking. It then fetches the returned URL and sends the bytes back as an attachment, always named `<id>.jpg`.
 
+## Environment variables
+
+- `src/lib/env.ts` loads `dotenv` and parses `process.env` with Zod once, at import time; a missing or malformed variable throws on startup (the error lists names and reasons, never values). Read config as `env.X` — don't touch `process.env` elsewhere in `src/`. Add any new variable to the schema.
+- Rules worth knowing: `JWT_SECRET` ≥ 32 chars; `JWT_EXPIRES_IN` must carry a unit (`7d`, `12h`), because jsonwebtoken reads a bare numeric string as milliseconds; `FRONTEND_URL` must be a bare origin (no path or trailing slash) or CORS won't match; `DATABASE_URL` must be a `postgres://`/`postgresql://` URL.
+- `prisma.config.ts` (used by the Prisma CLI) still reads `process.env` directly, so `prisma generate` keeps working at build time without the runtime variables.
+
 ## Auth details
 
-- `JWT_SECRET` is non-null-asserted, so if it's missing, signing and verification throw at request time rather than at startup.
 - The cookie `maxAge` is hard-coded to 7 days in `lib/auth.ts`, separately from `JWT_EXPIRES_IN`. Keep the two in sync if you change either.
 - `logout` calls `res.clearCookie('token')` without the `sameSite: 'none'` / `secure` options used when the cookie is set. In the cross-site production setup that may fail to clear it. The frontend mainly relies on the Bearer token in `localStorage` anyway.
 
@@ -43,4 +48,4 @@ Each handler is `async (req, res, next): Promise<void>` with the whole body in `
 
 - Cascade is only partial: `User → Collection` uses `onDelete: Cascade`, but `CollectionImage → Collection` doesn't. Deleting a collection (no endpoint exists yet) needs a schema change or must delete its images first.
 - `20260521000000_add_users_auth` is a hand-edited migration with a data step: it assigns legacy collections to a placeholder `default@example.com` user whose `password_hash` is empty. Write any future migration that touches existing rows the same way: edit the SQL produced by `prisma migrate dev --create-only` before applying it.
-- `server.ts` only logs DB connection failures and doesn't exit. `unhandledRejection` and `uncaughtException` are also logged without exiting. Because the process stays up, a bad `DATABASE_URL` shows up as 500s on requests rather than as a crash.
+- `server.ts` only logs DB connection failures and doesn't exit. `unhandledRejection` and `uncaughtException` are also logged without exiting. Because the process stays up, a `DATABASE_URL` that is well-formed but unreachable (wrong host or password) shows up as 500s on requests rather than as a crash. A missing or malformed one is caught at startup by `env.ts`.
