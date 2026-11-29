@@ -1,4 +1,3 @@
-import cookieParser from 'cookie-parser';
 import cors from 'cors';
 import express from 'express';
 import helmet from 'helmet';
@@ -20,13 +19,10 @@ if (env.NODE_ENV === 'production') {
 // 安全標頭，同時移除 X-Powered-By
 app.use(helmet());
 
-app.use(
-  cors({
-    origin: env.FRONTEND_URL,
-    credentials: true,
-  })
-);
-app.use(cookieParser());
+// 驗證只用 Authorization 標頭，後端不讀也不設 cookie。
+// TODO: credentials 只是為了相容還帶著 withCredentials 的舊版前端，
+// 新版前端部署完成後移除（前後端同時自動部署，無法保證先後順序）。
+app.use(cors({ origin: env.FRONTEND_URL, credentials: true }));
 app.use(express.json());
 
 app.use('/api/auth', authRouter);

@@ -34,11 +34,11 @@ Required env (`frontend/.env`): `VITE_API_BASE_URL` (e.g. `http://localhost:3001
 ## Architecture
 
 ### Backend
-- `src/app.ts` wires middleware (CORS with credentials, cookie-parser, JSON) and mounts three routers under `/api/auth`, `/api/collections`, `/api/unsplash`; `server.ts` only listens and connects the DB.
+- `src/app.ts` wires middleware (helmet, CORS, JSON) and mounts three routers under `/api/auth`, `/api/collections`, `/api/unsplash`; `server.ts` only listens and connects the DB.
 - Layering: `routes/` → `controllers/` (all logic + Prisma calls inline; no service layer). Controllers wrap bodies in `try/catch` and forward to `next(err)`; the global `errorHandler` returns 500 `{ error }`. Validation errors are returned directly as `400 { error }` using Zod schemas (`schemas/` or inline).
 - **Prisma client is generated to `backend/generated/prisma`** (git-ignored) and imported via relative path `../../generated/prisma/client.js` — not from `@prisma/client`. It uses the `@prisma/adapter-pg` driver adapter (`lib/prisma.ts`). Datasource URL comes from `prisma.config.ts`, not the schema. The build bundles the generated client with esbuild for Vercel.
 - ESM with `.js` extensions in relative imports (required by `tsc` output).
-- Auth: `authenticate` middleware accepts **either** `Authorization: Bearer <token>` **or** the `token` HttpOnly cookie, and sets `req.userId` (typed in `types/express.d.ts`). Login/register both set the cookie and return `{ token, user }` in the body. Cookie is `sameSite: none; secure` in production (cross-site Vercel domains).
+- Auth: Bearer-only. `authenticate` reads `Authorization: Bearer <token>` (no cookies — removed to avoid CSRF), verifies it via `verifyToken` in `lib/auth.ts` (HS256 only, payload checked with Zod) and sets `req.userId` (typed in `types/express.d.ts`). Login/register return `{ token, user }` in the body; `POST /api/auth/logout` is a stateless no-op kept for the frontend's logout flow. Emails are trimmed + lowercased by the schema before lookup/insert.
 - All `/api/collections` routes are authenticated and must scope queries by `req.userId`. `GET /api/collections` supports `image_id`, `exclude_image_id` (used by the "add to collection" modal) and `name` (case-insensitive contains) query filters.
 - `/api/unsplash/*` is a thin proxy to `api.unsplash.com` so the access key stays server-side.
 - DB: `User` 1–n `Collection` 1–n `CollectionImage`. Unsplash image metadata (urls, author, published date) is denormalized into `collection_images`; uniqueness on `(userId, name)` and `(collectionId, imageId)`. Prisma fields are camelCase mapped to snake_case columns, and API responses are hand-mapped to **snake_case** JSON (frontend types in `src/types` match this).

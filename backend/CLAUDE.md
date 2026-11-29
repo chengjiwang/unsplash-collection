@@ -47,8 +47,10 @@ Each handler is `async (req, res, next): Promise<void>` with the whole body in `
 
 ## Auth details
 
-- The cookie `maxAge` is hard-coded to 7 days in `lib/auth.ts`, separately from `JWT_EXPIRES_IN`. Keep the two in sync if you change either.
-- `logout` calls `res.clearCookie('token')` without the `sameSite: 'none'` / `secure` options used when the cookie is set. In the cross-site production setup that may fail to clear it. The frontend mainly relies on the Bearer token in `localStorage` anyway.
+- **Bearer only, no cookies.** Don't reintroduce cookie auth: in production it would need `SameSite=None` (cross-site Vercel domains), which reopens CSRF. The frontend axios client has no `withCredentials`. CORS still sets `credentials: true` only so the previous frontend build (which sent `withCredentials`) keeps working during the simultaneous Vercel deploy — remove it in a follow-up (TODO in `app.ts`).
+- Token handling lives in `lib/auth.ts`: `signToken` / `verifyToken` both pin `HS256`; `verifyToken` validates the payload with Zod and returns `userId` or `null`. Token lifetime comes only from `JWT_EXPIRES_IN`.
+- `AuthSchema` (in `authController.ts`) trims + lowercases `email` before validating, and limits `password` to 8 chars – 72 **bytes** (bcrypt ignores anything past 72 bytes). Emails in the DB are therefore always lowercase (migration `20261129000000_normalize_user_emails` converted existing rows).
+- `login` always runs `bcrypt.compare`, against `DUMMY_PASSWORD_HASH` when the email doesn't exist, so response time doesn't reveal whether an account exists. If you change `BCRYPT_ROUNDS`, regenerate the dummy hash with the same cost. `register` still answers `Email already in use`, which does reveal existence; accepted for this project.
 
 ## Database / migrations
 
