@@ -1,11 +1,9 @@
-import 'dotenv/config';
 import app from './app.js';
+import { env } from './lib/env.js';
 import { connectDB, disconnectDB } from './lib/prisma.js';
 
-const PORT = process.env.PORT ?? 3001;
-
-const server = app.listen(PORT, () => {
-  console.log(`Server running on port ${PORT}`);
+const server = app.listen(env.PORT, () => {
+  console.log(`Server running on port ${env.PORT}`);
 });
 
 connectDB().catch((err) => {
