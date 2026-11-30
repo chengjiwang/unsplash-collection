@@ -8,7 +8,6 @@
     "prisma:bundle": "prisma generate && esbuild generated/prisma/client.ts --bundle --outfile=generated/prisma/client.js --platform=node --packages=external --format=esm",
     "build": "pnpm prisma:bundle && tsc",
     "vercel-build": "pnpm build",
-    "start": "node dist/server.js",
     "dev": "tsx watch src/server.ts",
     "lint": "eslint src/",
     "lint:fix": "eslint src/ --fix",
