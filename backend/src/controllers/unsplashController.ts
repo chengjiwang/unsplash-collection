@@ -113,7 +113,7 @@ export const searchPhotos = async (
       return;
     }
 
-    const data = await response.json();
+    const data: unknown = await response.json();
     res.setHeader('Cache-Control', PUBLIC_CACHE_CONTROL);
     res.json(data);
   } catch (err) {
@@ -147,7 +147,7 @@ export const getPhoto = async (
       return;
     }
 
-    const data = await response.json();
+    const data: unknown = await response.json();
     res.setHeader('Cache-Control', PUBLIC_CACHE_CONTROL);
     res.json(data);
   } catch (err) {
