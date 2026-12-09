@@ -21,10 +21,15 @@ process.on('uncaughtException', (err) => {
 });
 
 // Graceful shutdown
-process.on('SIGTERM', async () => {
+process.on('SIGTERM', () => {
   console.log('SIGTERM received, shutting down gracefully');
-  server.close(async () => {
-    await disconnectDB();
-    process.exit(0);
+  server.close(() => {
+    disconnectDB()
+      .catch((err) => {
+        console.error('Failed to disconnect database:', err);
+      })
+      .finally(() => {
+        process.exit(0);
+      });
   });
 });
