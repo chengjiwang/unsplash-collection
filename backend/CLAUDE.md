@@ -14,7 +14,7 @@ Backend-specific notes. Commands, env vars, routing layout, the Prisma client lo
 
 ## Controller conventions
 
-Each handler is `async (req, res, next): Promise<void>` with the whole body in `try { … } catch (err) { next(err) }`. For early exits, write `res.status(...).json(...)` followed by a bare `return;`. Never `return res...`, because the return type is `void`.
+Each handler is `async (req, res): Promise<void>` with no `try/catch`: Express 5 forwards a rejected promise to `errorHandler` on its own. Add a `try/catch` only when the `catch` does real work. The Unsplash handlers do this: they turn a `TimeoutError` into 504 via `handleFetchError`, so they keep `next` and their `try/catch`. For early exits, write `res.status(...).json(...)` followed by a bare `return;`. Never `return res...`, because the return type is `void`.
 
 - **Validation:** `Schema.safeParse(req.body)`. On failure, return a fixed, human-readable `{ error }` string, not the Zod issues.
 - **Ownership:** routes that take `:id` load the collection with `findOwnedCollection(id, req.userId)` (a `findFirst` on `{ id, userId }`) and call `sendCollectionNotFound(res)` on `null`. That gives **404 `Collection not found`** both when the row is missing and when another user owns it (so ownership isn't leaked; never 403). `getCollection` uses the same `where` inline because it also needs `_count`.
