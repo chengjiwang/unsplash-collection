@@ -18,7 +18,8 @@ Each handler is `async (req, res): Promise<void>` with no `try/catch`: Express 5
 
 - **Validation:** `Schema.safeParse(req.body)`. On failure, return a fixed, human-readable `{ error }` string, not the Zod issues.
 - **Ownership:** routes that take `:id` load the collection with `findOwnedCollection(id, req.userId)` (a `findFirst` on `{ id, userId }`) and call `sendCollectionNotFound(res)` on `null`. That gives **404 `Collection not found`** both when the row is missing and when another user owns it (so ownership isn't leaked; never 403). `getCollection` uses the same `where` inline because it also needs `_count`.
-- **Uniqueness:** checked with a `findUnique` on the compound key (`userId_name`, `collectionId_imageId`) _before_ the insert, not by catching Prisma `P2002`. Two requests racing each other can still reach the 500 handler.
+- **Uniqueness:** don't check before inserting. Call `create` directly and catch the unique violation with `isUniqueViolation(err)` from `lib/prisma.ts` (Prisma `P2002`), then send the 400/409; rethrow anything else. The DB unique index is the single source of truth, so racing requests get 201 + the endpoint's own 400/409 and message. (Without the catch, `errorHandler` would still map the `P2002` to a generic `409 Resource already exists`, i.e. the wrong status/message for register and createCollection.) This `try/catch` counts as "real work" under the rule above.
+- **Deletes** put the ownership condition into the `where` (`deleteMany({ where: { ..., collection: { userId } } })`) so the success path is one query; only when `count === 0` does `removeImageFromCollection` run `findOwnedCollection` to choose between `Collection not found` and `Image not found in this collection`.
 - **Status codes in use:**
   - duplicate collection name → 400
   - duplicate image in collection → 409

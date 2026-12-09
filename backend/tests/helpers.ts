@@ -1,5 +1,6 @@
 import request from 'supertest';
 import app from '../src/app.js';
+import { prisma } from '../src/lib/prisma.js';
 
 export const api = request(app);
 
@@ -62,3 +63,24 @@ export const imagePayload = (
   published_at: '2016-05-03T11:00:28-04:00',
   ...overrides,
 });
+
+export const CONCURRENCY = 5;
+
+/**
+ * 同時送出 CONCURRENCY 個相同請求，回傳每個的 status 與 body。
+ * 先讓連線池開好足夠的連線，請求才會真的同時打到 DB，重現「先查再寫」的 race。
+ */
+export const sendConcurrently = async (
+  send: () => request.Test,
+): Promise<{ status: number; body: unknown }[]> => {
+  await Promise.all(
+    Array.from({ length: CONCURRENCY }, () => prisma.$queryRaw`SELECT 1`),
+  );
+  const responses = await Promise.all(
+    Array.from({ length: CONCURRENCY }, () => send()),
+  );
+  return responses.map((res) => ({
+    status: res.status,
+    body: res.body as unknown,
+  }));
+};

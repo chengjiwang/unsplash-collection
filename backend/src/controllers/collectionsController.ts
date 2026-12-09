@@ -1,6 +1,6 @@
 import { Request, Response } from 'express';
 import { Prisma } from '../../generated/prisma/client.js';
-import { prisma } from '../lib/prisma.js';
+import { isUniqueViolation, prisma } from '../lib/prisma.js';
 import {
   toAddedImageDto,
   toCollectionDto,
@@ -103,18 +103,18 @@ export const createCollection = async (
 
   const { name } = result.data;
 
-  const existing = await prisma.collection.findUnique({
-    where: { userId_name: { userId: req.userId, name } },
-  });
-
-  if (existing !== null) {
-    res.status(400).json({ error: 'Collection name already exists' });
-    return;
+  let collection;
+  try {
+    collection = await prisma.collection.create({
+      data: { name, userId: req.userId },
+    });
+  } catch (err) {
+    if (isUniqueViolation(err)) {
+      res.status(400).json({ error: 'Collection name already exists' });
+      return;
+    }
+    throw err;
   }
-
-  const collection = await prisma.collection.create({
-    data: { name, userId: req.userId },
-  });
 
   res.status(201).json(toCollectionDto(collection));
 };
@@ -146,28 +146,28 @@ export const addImageToCollection = async (
     return;
   }
 
-  const existing = await prisma.collectionImage.findUnique({
-    where: {
-      collectionId_imageId: { collectionId, imageId: image_id },
-    },
-  });
-
-  if (existing !== null) {
-    res.status(409).json({ error: 'Image already exists in this collection' });
-    return;
+  let image;
+  try {
+    image = await prisma.collectionImage.create({
+      data: {
+        collectionId,
+        imageId: image_id,
+        imageUrl: image_url,
+        thumbUrl: thumb_url,
+        smallUrl: small_url,
+        authorName: author_name,
+        publishedAt: new Date(published_at),
+      },
+    });
+  } catch (err) {
+    if (isUniqueViolation(err)) {
+      res
+        .status(409)
+        .json({ error: 'Image already exists in this collection' });
+      return;
+    }
+    throw err;
   }
-
-  const image = await prisma.collectionImage.create({
-    data: {
-      collectionId,
-      imageId: image_id,
-      imageUrl: image_url,
-      thumbUrl: thumb_url,
-      smallUrl: small_url,
-      authorName: author_name,
-      publishedAt: new Date(published_at),
-    },
-  });
 
   res.status(201).json(toAddedImageDto(image));
 };
@@ -199,28 +199,21 @@ export const removeImageFromCollection = async (
   const collectionId = String(req.params['id']);
   const imageId = String(req.params['imageId']);
 
-  const collection = await findOwnedCollection(collectionId, req.userId);
-  if (collection === null) {
-    sendCollectionNotFound(res);
-    return;
-  }
-
-  const image = await prisma.collectionImage.findUnique({
-    where: {
-      collectionId_imageId: { collectionId, imageId },
-    },
+  // 擁有權條件放進 where，成功時只需要一次 DB 往返
+  const { count } = await prisma.collectionImage.deleteMany({
+    where: { collectionId, imageId, collection: { userId: req.userId } },
   });
 
-  if (image === null) {
+  if (count === 0) {
+    // 只有失敗時才多查一次，區分「收藏不存在／不屬於自己」和「圖片不在收藏裡」
+    const collection = await findOwnedCollection(collectionId, req.userId);
+    if (collection === null) {
+      sendCollectionNotFound(res);
+      return;
+    }
     res.status(404).json({ error: 'Image not found in this collection' });
     return;
   }
-
-  await prisma.collectionImage.delete({
-    where: {
-      collectionId_imageId: { collectionId, imageId },
-    },
-  });
 
   res.json({ message: 'Image removed from collection' });
 };

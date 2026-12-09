@@ -2,7 +2,7 @@ import bcrypt from 'bcryptjs';
 import { Request, Response } from 'express';
 import { z } from 'zod';
 import { signToken } from '../lib/auth.js';
-import { prisma } from '../lib/prisma.js';
+import { isUniqueViolation, prisma } from '../lib/prisma.js';
 
 const BCRYPT_ROUNDS = 10;
 
@@ -32,16 +32,18 @@ export const register = async (req: Request, res: Response): Promise<void> => {
 
   const { email, password } = result.data;
 
-  const existing = await prisma.user.findUnique({ where: { email } });
-  if (existing !== null) {
-    res.status(400).json({ error: 'Email already in use' });
-    return;
-  }
-
   const passwordHash = await bcrypt.hash(password, BCRYPT_ROUNDS);
-  const user = await prisma.user.create({
-    data: { email, passwordHash },
-  });
+
+  let user;
+  try {
+    user = await prisma.user.create({ data: { email, passwordHash } });
+  } catch (err) {
+    if (isUniqueViolation(err)) {
+      res.status(400).json({ error: 'Email already in use' });
+      return;
+    }
+    throw err;
+  }
 
   const token = signToken(user.id);
   res.status(201).json({ token, user: { id: user.id, email: user.email } });
