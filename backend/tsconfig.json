@@ -11,6 +11,6 @@
     "allowImportingTsExtensions": true,
     "noEmit": true
   },
-  "include": ["src", "generated"],
+  "include": ["src", "generated", "tests", "vitest.config.ts"],
   "exclude": ["node_modules"]
 }

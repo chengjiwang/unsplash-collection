@@ -17,7 +17,7 @@ Run commands inside `backend/` or `frontend/` respectively.
 - `pnpm build` — `prisma generate` + esbuild-bundle the generated client, then `tsc` (type-check only — see `backend/CLAUDE.md`)
 - `pnpm lint` / `pnpm lint:fix` — typescript-eslint (`recommendedTypeChecked`)
 - `pnpm prisma migrate dev --name <name>` — create/apply a migration; `pnpm prisma generate` after schema edits
-- No backend test suite exists.
+- `pnpm test` — Vitest + supertest API integration tests in `tests/` against a separate `unsplash_collection_test` DB (needs `docker compose up -d`; created and migrated automatically). Single file: `pnpm test tests/auth.test.ts`; single test: add `-t "<name>"`
 
 Required env (`backend/.env`): `DATABASE_URL`, `JWT_SECRET` (≥ 32 chars), `UNSPLASH_ACCESS_KEY`, `FRONTEND_URL` (CORS origin, no trailing slash); optional `JWT_EXPIRES_IN` (default `7d`), `PORT`, `NODE_ENV`. All are validated at startup by `src/lib/env.ts`; the server refuses to start if any is missing or invalid.
 

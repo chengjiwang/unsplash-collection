@@ -39,7 +39,7 @@ Each handler is `async (req, res, next): Promise<void>` with the whole body in `
 ## Rate limiting & security headers
 
 - `helmet()` is applied globally in `app.ts`. Its default `Cross-Origin-Resource-Policy: same-origin` is fine because the frontend only calls the API via axios (CORS mode). If something ever loads a backend URL directly (e.g. `<img src>`), loosen it.
-- Limiters live in `middlewares/rateLimit.ts` (in-memory, per IP, `429 { error }`): `loginLimiter` (10 failed / 15 min), `registerLimiter` (5 / hour), `unsplashLimiter` (100 / 15 min, mounted on the whole `/api/unsplash` router). On Vercel each instance keeps its own counter, so these only stop crude abuse.
+- Limiters live in `middlewares/rateLimit.ts` (in-memory, per IP, `429 { error }`): `loginLimiter` (10 failed / 15 min), `registerLimiter` (5 / hour), `unsplashLimiter` (100 / 15 min, mounted on the whole `/api/unsplash` router). On Vercel each instance keeps its own counter, so these only stop crude abuse. All three are skipped when `NODE_ENV=test`.
 - `trust proxy` is set to `1` only in production (Vercel's proxy). Without it every request shares the proxy's IP and one counter.
 
 ## Environment variables
@@ -54,6 +54,13 @@ Each handler is `async (req, res, next): Promise<void>` with the whole body in `
 - Token handling lives in `lib/auth.ts`: `signToken` / `verifyToken` both pin `HS256`; `verifyToken` validates the payload with Zod and returns `userId` or `null`. Token lifetime comes only from `JWT_EXPIRES_IN`.
 - `AuthSchema` (in `authController.ts`) trims + lowercases `email` before validating, and limits `password` to 8 chars – 72 **bytes** (bcrypt ignores anything past 72 bytes). Emails in the DB are therefore always lowercase (migration `20261129000000_normalize_user_emails` converted existing rows).
 - `login` always runs `bcrypt.compare`, against `DUMMY_PASSWORD_HASH` when the email doesn't exist, so response time doesn't reveal whether an account exists. If you change `BCRYPT_ROUNDS`, regenerate the dummy hash with the same cost. `register` still answers `Email already in use`, which does reveal existence; accepted for this project.
+
+## Tests
+
+- `tests/*.test.ts` drive the real `app` through supertest (no server/port) against the `unsplash_collection_test` DB from `.env.test` (committed; no real secrets). `vitest.config.ts` injects `.env.test` into the workers; `dotenv` in `env.ts` never overrides it, so `.env` can't leak in.
+- `tests/globalSetup.ts` runs `prisma migrate deploy` once (it also creates the DB). `tests/setup.ts` refuses to run unless `NODE_ENV=test` and the URL contains `_test`, then `TRUNCATE`s all tables before **every** test — so each test builds its own users/collections via `tests/helpers.ts` (`registerUser`, `createCollection`, `imagePayload`). Files run sequentially (`fileParallelism: false`) because they share the DB.
+- Unsplash tests stub global `fetch` with `vi.stubGlobal`; supertest uses `node:http`, so only the controller's upstream calls are intercepted. Never hit the real Unsplash API from tests.
+- Lint covers `tests/` too, with `no-unsafe-assignment` off there (`expect.any()` is typed `any`).
 
 ## Database / migrations
 
