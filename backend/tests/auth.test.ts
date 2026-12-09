@@ -1,7 +1,13 @@
 import jwt from 'jsonwebtoken';
 import { describe, expect, it } from 'vitest';
 import { prisma } from '../src/lib/prisma.js';
-import { api, DEFAULT_PASSWORD, registerUser } from './helpers.js';
+import {
+  api,
+  CONCURRENCY,
+  DEFAULT_PASSWORD,
+  registerUser,
+  sendConcurrently,
+} from './helpers.js';
 
 describe('POST /api/auth/register', () => {
   it('建立帳號並回傳 token 與使用者', async () => {
@@ -44,6 +50,22 @@ describe('POST /api/auth/register', () => {
 
     expect(res.status).toBe(400);
     expect(res.body).toEqual({ error: 'Email already in use' });
+  });
+
+  it('同時以相同 email 註冊：只有一個 201，其餘都是 400 + 專屬訊息', async () => {
+    const results = await sendConcurrently(() =>
+      api
+        .post('/api/auth/register')
+        .send({ email: 'race@example.com', password: DEFAULT_PASSWORD })
+    );
+
+    expect(results.filter((r) => r.status === 201)).toHaveLength(1);
+    expect(results.filter((r) => r.status !== 201)).toEqual(
+      Array.from({ length: CONCURRENCY - 1 }, () => ({
+        status: 400,
+        body: { error: 'Email already in use' },
+      }))
+    );
   });
 
   it.each([

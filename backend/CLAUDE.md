@@ -14,11 +14,12 @@ Backend-specific notes. Commands, env vars, routing layout, the Prisma client lo
 
 ## Controller conventions
 
-Each handler is `async (req, res, next): Promise<void>` with the whole body in `try { … } catch (err) { next(err) }`. For early exits, write `res.status(...).json(...)` followed by a bare `return;`. Never `return res...`, because the return type is `void`.
+Each handler is `async (req, res): Promise<void>` with no `try/catch`: Express 5 forwards a rejected promise to `errorHandler` on its own. Add a `try/catch` only when the `catch` does real work. The Unsplash handlers do this: they turn a `TimeoutError` into 504 via `handleFetchError`, so they keep `next` and their `try/catch`. For early exits, write `res.status(...).json(...)` followed by a bare `return;`. Never `return res...`, because the return type is `void`.
 
 - **Validation:** `Schema.safeParse(req.body)`. On failure, return a fixed, human-readable `{ error }` string, not the Zod issues.
-- **Ownership:** look the collection up by `id` with `findUnique`, then compare `collection.userId !== req.userId`. Respond **404 `Collection not found`** both when the row is missing and when another user owns it (so ownership isn't leaked; never 403). Every route that takes `:id` repeats this check.
-- **Uniqueness:** checked with a `findUnique` on the compound key (`userId_name`, `collectionId_imageId`) _before_ the insert, not by catching Prisma `P2002`. Two requests racing each other can still reach the 500 handler.
+- **Ownership:** routes that take `:id` load the collection with `findOwnedCollection(id, req.userId)` (a `findFirst` on `{ id, userId }`) and call `sendCollectionNotFound(res)` on `null`. That gives **404 `Collection not found`** both when the row is missing and when another user owns it (so ownership isn't leaked; never 403). `getCollection` uses the same `where` inline because it also needs `_count`.
+- **Uniqueness:** don't check before inserting. Call `create` directly and catch the unique violation with `isUniqueViolation(err)` from `lib/prisma.ts` (Prisma `P2002`), then send the 400/409; rethrow anything else. The DB unique index is the single source of truth, so racing requests get 201 + the endpoint's own 400/409 and message. (Without the catch, `errorHandler` would still map the `P2002` to a generic `409 Resource already exists`, i.e. the wrong status/message for register and createCollection.) This `try/catch` counts as "real work" under the rule above.
+- **Deletes** put the ownership condition into the `where` (`deleteMany({ where: { ..., collection: { userId } } })`) so the success path is one query; only when `count === 0` does `removeImageFromCollection` run `findOwnedCollection` to choose between `Collection not found` and `Image not found in this collection`.
 - **Status codes in use:**
   - duplicate collection name → 400
   - duplicate image in collection → 409
@@ -26,11 +27,11 @@ Each handler is `async (req, res, next): Promise<void>` with the whole body in `
   - duplicate email on register → 400
 - **Request/response shapes:**
   - The image routes key off the **Unsplash photo id**. `DELETE /api/collections/:id/images/:imageId` uses `imageId` = the Unsplash id (`collection_images.image_id`), not the row's UUID.
-  - Collection responses are hand-mapped to snake_case. The Unsplash proxy routes pass the **raw Unsplash JSON** through unchanged, so the frontend types mirror Unsplash's schema.
+  - Collection responses are mapped to snake_case by the functions in `src/mappers/collectionMappers.ts` (`toCollectionDto`, `toImageDto`, …); add or rename response fields there, not in handlers. The Unsplash proxy routes pass the **raw Unsplash JSON** through unchanged, so the frontend types mirror Unsplash's schema.
 
 ## Unsplash proxy
 
-- All requests share the module-level `UNSPLASH_HEADERS` (`Authorization: Client-ID …`, `Accept-Version: v1`), built from `env.UNSPLASH_ACCESS_KEY`. Search defaults to `per_page=10`.
+- Every Unsplash API call goes through `unsplashFetch(path, params?)` in `src/lib/unsplash.ts`, which adds the base URL, `Authorization: Client-ID …` / `Accept-Version: v1` headers and the 8 s timeout. Only the original-image fetch in `downloadPhoto` calls `fetch` directly (it hits Unsplash's CDN, not the API). Search defaults to `per_page=10`.
 - Inputs are validated by `schemas/unsplashSchemas.ts` before reaching the upstream URL: `:id` must match `[A-Za-z0-9_-]{1,64}`, `page` ≥ 1, `per_page` 1–30; otherwise 400. Keep `encodeURIComponent` on any param placed in an upstream path.
 - Every upstream `fetch` carries `signal: AbortSignal.timeout(...)`: 8 s for API calls (below the frontend axios 10 s timeout), 30 s for the original-image fetch (the frontend download has no timeout). A `TimeoutError` → `504 { error }` via `handleFetchError`; other errors go to `next(err)`. The timeout also covers reading the body, so the download sets its headers only after `arrayBuffer()` resolves.
 - Successful `search` and `photos/:id` responses set `Cache-Control: public, s-maxage=300, stale-while-revalidate=600` for Vercel's edge cache (they don't depend on the user). Set it only on success, never on errors, and never on the download route (Unsplash requires the tracking call on every download).

@@ -3,9 +3,11 @@ import { prisma } from '../src/lib/prisma.js';
 import {
   api,
   authHeader,
+  CONCURRENCY,
   createCollection,
   imagePayload,
   registerUser,
+  sendConcurrently,
 } from './helpers.js';
 
 const NONEXISTENT_ID = '00000000-0000-0000-0000-000000000000';
@@ -68,6 +70,25 @@ describe('POST /api/collections', () => {
     expect(res.body).toEqual({
       error: 'Collection name must be 1-255 characters',
     });
+  });
+
+  it('同時建立同名 collection：只有一個 201，其餘都是 400 + 專屬訊息', async () => {
+    const alice = await registerUser();
+
+    const results = await sendConcurrently(() =>
+      api
+        .post('/api/collections')
+        .set(authHeader(alice))
+        .send({ name: 'Travel' })
+    );
+
+    expect(results.filter((r) => r.status === 201)).toHaveLength(1);
+    expect(results.filter((r) => r.status !== 201)).toEqual(
+      Array.from({ length: CONCURRENCY - 1 }, () => ({
+        status: 400,
+        body: { error: 'Collection name already exists' },
+      }))
+    );
   });
 
   it('同一使用者名稱重複回 400', async () => {
@@ -270,6 +291,26 @@ describe('POST /api/collections/:id/images', () => {
     expect(res.body).toEqual({
       error: 'Image already exists in this collection',
     });
+  });
+
+  it('同時重複加入同一張圖：只有一個 201，其餘都是 409 + 專屬訊息', async () => {
+    const alice = await registerUser();
+    const id = await createCollection(alice);
+
+    const results = await sendConcurrently(() =>
+      api
+        .post(`/api/collections/${id}/images`)
+        .set(authHeader(alice))
+        .send(imagePayload())
+    );
+
+    expect(results.filter((r) => r.status === 201)).toHaveLength(1);
+    expect(results.filter((r) => r.status !== 201)).toEqual(
+      Array.from({ length: CONCURRENCY - 1 }, () => ({
+        status: 409,
+        body: { error: 'Image already exists in this collection' },
+      }))
+    );
   });
 
   it('同一張圖可以加入不同 collection', async () => {

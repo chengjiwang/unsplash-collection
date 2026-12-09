@@ -3,17 +3,8 @@ import {
   PhotoIdSchema,
   SearchQuerySchema,
 } from '../schemas/unsplashSchemas.js';
-import { env } from '../lib/env.js';
+import { unsplashFetch } from '../lib/unsplash.js';
 
-const UNSPLASH_API_BASE = 'https://api.unsplash.com';
-const UNSPLASH_HEADERS = {
-  Authorization: `Client-ID ${env.UNSPLASH_ACCESS_KEY}`,
-  'Accept-Version': 'v1',
-};
-
-// Unsplash API calls are small JSON responses; 8s stays under the frontend
-// axios timeout (10s) so the client gets our 504 rather than its own timeout.
-const API_TIMEOUT_MS = 8_000;
 // The original image can be several MB, and the timeout also covers reading
 // the body, so give it more room (the frontend download has no timeout).
 const IMAGE_TIMEOUT_MS = 30_000;
@@ -100,13 +91,7 @@ export const searchPhotos = async (
       per_page: String(per_page),
     });
 
-    const response = await fetch(
-      `${UNSPLASH_API_BASE}/search/photos?${params.toString()}`,
-      {
-        headers: UNSPLASH_HEADERS,
-        signal: AbortSignal.timeout(API_TIMEOUT_MS),
-      }
-    );
+    const response = await unsplashFetch('/search/photos', params);
 
     if (!response.ok) {
       sendUpstreamError(res, response, 'search');
@@ -134,13 +119,7 @@ export const getPhoto = async (
     }
     const id = parsedId.data;
 
-    const response = await fetch(
-      `${UNSPLASH_API_BASE}/photos/${encodeURIComponent(id)}`,
-      {
-        headers: UNSPLASH_HEADERS,
-        signal: AbortSignal.timeout(API_TIMEOUT_MS),
-      }
-    );
+    const response = await unsplashFetch(`/photos/${encodeURIComponent(id)}`);
 
     if (!response.ok) {
       sendUpstreamError(res, response, 'get photo');
@@ -169,12 +148,8 @@ export const downloadPhoto = async (
     const id = parsedId.data;
 
     // Trigger download tracking as required by Unsplash API guidelines
-    const trackResponse = await fetch(
-      `${UNSPLASH_API_BASE}/photos/${encodeURIComponent(id)}/download`,
-      {
-        headers: UNSPLASH_HEADERS,
-        signal: AbortSignal.timeout(API_TIMEOUT_MS),
-      }
+    const trackResponse = await unsplashFetch(
+      `/photos/${encodeURIComponent(id)}/download`
     );
 
     if (!trackResponse.ok) {

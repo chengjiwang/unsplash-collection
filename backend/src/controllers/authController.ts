@@ -1,8 +1,8 @@
 import bcrypt from 'bcryptjs';
-import { NextFunction, Request, Response } from 'express';
+import { Request, Response } from 'express';
 import { z } from 'zod';
 import { signToken } from '../lib/auth.js';
-import { prisma } from '../lib/prisma.js';
+import { isUniqueViolation, prisma } from '../lib/prisma.js';
 
 const BCRYPT_ROUNDS = 10;
 
@@ -21,70 +21,56 @@ const AuthSchema = z.object({
     .refine((value) => Buffer.byteLength(value, 'utf8') <= 72),
 });
 
-export const register = async (
-  req: Request,
-  res: Response,
-  next: NextFunction
-): Promise<void> => {
+export const register = async (req: Request, res: Response): Promise<void> => {
+  const result = AuthSchema.safeParse(req.body);
+  if (!result.success) {
+    res
+      .status(400)
+      .json({ error: 'Valid email and password (8-72 chars) are required' });
+    return;
+  }
+
+  const { email, password } = result.data;
+
+  const passwordHash = await bcrypt.hash(password, BCRYPT_ROUNDS);
+
+  let user;
   try {
-    const result = AuthSchema.safeParse(req.body);
-    if (!result.success) {
-      res
-        .status(400)
-        .json({ error: 'Valid email and password (8-72 chars) are required' });
-      return;
-    }
-
-    const { email, password } = result.data;
-
-    const existing = await prisma.user.findUnique({ where: { email } });
-    if (existing !== null) {
+    user = await prisma.user.create({ data: { email, passwordHash } });
+  } catch (err) {
+    if (isUniqueViolation(err)) {
       res.status(400).json({ error: 'Email already in use' });
       return;
     }
-
-    const passwordHash = await bcrypt.hash(password, BCRYPT_ROUNDS);
-    const user = await prisma.user.create({
-      data: { email, passwordHash },
-    });
-
-    const token = signToken(user.id);
-    res.status(201).json({ token, user: { id: user.id, email: user.email } });
-  } catch (err) {
-    next(err);
+    throw err;
   }
+
+  const token = signToken(user.id);
+  res.status(201).json({ token, user: { id: user.id, email: user.email } });
 };
 
-export const login = async (
-  req: Request,
-  res: Response,
-  next: NextFunction
-): Promise<void> => {
-  try {
-    const result = AuthSchema.safeParse(req.body);
-    if (!result.success) {
-      res.status(401).json({ error: 'Invalid credentials' });
-      return;
-    }
-
-    const { email, password } = result.data;
-
-    const user = await prisma.user.findUnique({ where: { email } });
-    // email 不存在時也跑一次 bcrypt，讓兩種失敗的回應時間一致
-    const isMatch = await bcrypt.compare(
-      password,
-      user?.passwordHash ?? DUMMY_PASSWORD_HASH
-    );
-    if (user === null || !isMatch) {
-      res.status(401).json({ error: 'Invalid credentials' });
-      return;
-    }
-
-    const token = signToken(user.id);
-    res.json({ token, user: { id: user.id, email: user.email } });
-  } catch (err) {
-    next(err);
+export const login = async (req: Request, res: Response): Promise<void> => {
+  const result = AuthSchema.safeParse(req.body);
+  if (!result.success) {
+    res.status(401).json({ error: 'Invalid credentials' });
+    return;
   }
+
+  const { email, password } = result.data;
+
+  const user = await prisma.user.findUnique({ where: { email } });
+  // email 不存在時也跑一次 bcrypt，讓兩種失敗的回應時間一致
+  const isMatch = await bcrypt.compare(
+    password,
+    user?.passwordHash ?? DUMMY_PASSWORD_HASH
+  );
+  if (user === null || !isMatch) {
+    res.status(401).json({ error: 'Invalid credentials' });
+    return;
+  }
+
+  const token = signToken(user.id);
+  res.json({ token, user: { id: user.id, email: user.email } });
 };
 
 // 驗證只靠前端保存的 Bearer token，後端沒有狀態要清除；
@@ -93,19 +79,11 @@ export const logout = (_req: Request, res: Response): void => {
   res.json({ message: 'Logged out' });
 };
 
-export const me = async (
-  req: Request,
-  res: Response,
-  next: NextFunction
-): Promise<void> => {
-  try {
-    const user = await prisma.user.findUnique({ where: { id: req.userId } });
-    if (user === null) {
-      res.status(401).json({ error: 'Unauthorized' });
-      return;
-    }
-    res.json({ id: user.id, email: user.email, created_at: user.createdAt });
-  } catch (err) {
-    next(err);
+export const me = async (req: Request, res: Response): Promise<void> => {
+  const user = await prisma.user.findUnique({ where: { id: req.userId } });
+  if (user === null) {
+    res.status(401).json({ error: 'Unauthorized' });
+    return;
   }
+  res.json({ id: user.id, email: user.email, created_at: user.createdAt });
 };
