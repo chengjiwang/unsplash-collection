@@ -2,9 +2,26 @@ import { NextFunction, Request, Response } from 'express';
 import { Prisma } from '../../generated/prisma/client.js';
 import { prisma } from '../lib/prisma.js';
 import {
+  toAddedImageDto,
+  toCollectionDto,
+  toImageDto,
+  toPreviewImageDto,
+} from '../mappers/collectionMappers.js';
+import {
   AddImageSchema,
   CreateCollectionSchema,
 } from '../schemas/collectionSchemas.js';
+
+/**
+ * 只回傳屬於該使用者的收藏。不存在或屬於別人都回 null，
+ * 呼叫端一律回 404，不透露收藏是否存在（不用 403）。
+ */
+const findOwnedCollection = (id: string, userId: string) =>
+  prisma.collection.findFirst({ where: { id, userId } });
+
+const sendCollectionNotFound = (res: Response): void => {
+  res.status(404).json({ error: 'Collection not found' });
+};
 
 export const getCollections = async (
   req: Request,
@@ -46,14 +63,9 @@ export const getCollections = async (
 
     res.json(
       collections.map((c) => ({
-        id: c.id,
-        name: c.name,
-        created_at: c.createdAt,
+        ...toCollectionDto(c),
         image_count: c._count.images,
-        preview_images: c.images.map((img) => ({
-          thumb_url: img.thumbUrl,
-          small_url: img.smallUrl,
-        })),
+        preview_images: c.images.map(toPreviewImageDto),
       }))
     );
   } catch (err) {
@@ -69,21 +81,20 @@ export const getCollection = async (
   try {
     const id = String(req.params['id']);
 
-    const [collection, imageCount] = await Promise.all([
-      prisma.collection.findUnique({ where: { id } }),
-      prisma.collectionImage.count({ where: { collectionId: id } }),
-    ]);
+    // 與 findOwnedCollection 相同的擁有權條件，順便用 _count 一次取得圖片數
+    const collection = await prisma.collection.findFirst({
+      where: { id, userId: req.userId },
+      include: { _count: { select: { images: true } } },
+    });
 
-    if (collection === null || collection.userId !== req.userId) {
-      res.status(404).json({ error: 'Collection not found' });
+    if (collection === null) {
+      sendCollectionNotFound(res);
       return;
     }
 
     res.json({
-      id: collection.id,
-      name: collection.name,
-      created_at: collection.createdAt,
-      image_count: imageCount,
+      ...toCollectionDto(collection),
+      image_count: collection._count.images,
     });
   } catch (err) {
     next(err);
@@ -119,11 +130,7 @@ export const createCollection = async (
       data: { name, userId: req.userId },
     });
 
-    res.status(201).json({
-      id: collection.id,
-      name: collection.name,
-      created_at: collection.createdAt,
-    });
+    res.status(201).json(toCollectionDto(collection));
   } catch (err) {
     next(err);
   }
@@ -152,12 +159,9 @@ export const addImageToCollection = async (
       published_at,
     } = result.data;
 
-    const collection = await prisma.collection.findUnique({
-      where: { id: collectionId },
-    });
-
-    if (collection === null || collection.userId !== req.userId) {
-      res.status(404).json({ error: 'Collection not found' });
+    const collection = await findOwnedCollection(collectionId, req.userId);
+    if (collection === null) {
+      sendCollectionNotFound(res);
       return;
     }
 
@@ -186,12 +190,7 @@ export const addImageToCollection = async (
       },
     });
 
-    res.status(201).json({
-      id: image.id,
-      collection_id: image.collectionId,
-      image_id: image.imageId,
-      added_at: image.addedAt,
-    });
+    res.status(201).json(toAddedImageDto(image));
   } catch (err) {
     next(err);
   }
@@ -205,12 +204,9 @@ export const getCollectionImages = async (
   try {
     const collectionId = String(req.params['id']);
 
-    const collection = await prisma.collection.findUnique({
-      where: { id: collectionId },
-    });
-
-    if (collection === null || collection.userId !== req.userId) {
-      res.status(404).json({ error: 'Collection not found' });
+    const collection = await findOwnedCollection(collectionId, req.userId);
+    if (collection === null) {
+      sendCollectionNotFound(res);
       return;
     }
 
@@ -219,18 +215,7 @@ export const getCollectionImages = async (
       orderBy: { addedAt: 'desc' },
     });
 
-    res.json(
-      images.map((img) => ({
-        id: img.id,
-        image_id: img.imageId,
-        image_url: img.imageUrl,
-        thumb_url: img.thumbUrl,
-        small_url: img.smallUrl,
-        author_name: img.authorName,
-        published_at: img.publishedAt,
-        added_at: img.addedAt,
-      }))
-    );
+    res.json(images.map(toImageDto));
   } catch (err) {
     next(err);
   }
@@ -245,12 +230,9 @@ export const removeImageFromCollection = async (
     const collectionId = String(req.params['id']);
     const imageId = String(req.params['imageId']);
 
-    const collection = await prisma.collection.findUnique({
-      where: { id: collectionId },
-    });
-
-    if (collection === null || collection.userId !== req.userId) {
-      res.status(404).json({ error: 'Collection not found' });
+    const collection = await findOwnedCollection(collectionId, req.userId);
+    if (collection === null) {
+      sendCollectionNotFound(res);
       return;
     }
 
