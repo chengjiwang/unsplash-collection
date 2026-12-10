@@ -69,6 +69,8 @@ web_modules/
 .env
 .env.*
 !.env.example
+# 測試用設定，只有本機測試 DB 與假金鑰，需要 commit 才能直接跑測試
+!backend/.env.test
 
 # parcel-bundler cache (https://parceljs.org/)
 .cache

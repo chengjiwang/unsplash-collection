@@ -1,22 +1,10 @@
 import { NextFunction, Request, Response } from 'express';
 import {
+  DownloadTrackSchema,
   PhotoIdSchema,
   SearchQuerySchema,
 } from '../schemas/unsplashSchemas.js';
-import { env } from '../lib/env.js';
-
-const UNSPLASH_API_BASE = 'https://api.unsplash.com';
-const UNSPLASH_HEADERS = {
-  Authorization: `Client-ID ${env.UNSPLASH_ACCESS_KEY}`,
-  'Accept-Version': 'v1',
-};
-
-// Unsplash API calls are small JSON responses; 8s stays under the frontend
-// axios timeout (10s) so the client gets our 504 rather than its own timeout.
-const API_TIMEOUT_MS = 8_000;
-// The original image can be several MB, and the timeout also covers reading
-// the body, so give it more room (the frontend download has no timeout).
-const IMAGE_TIMEOUT_MS = 30_000;
+import { unsplashFetch } from '../lib/unsplash.js';
 
 // search / photo detail don't depend on the user, so Vercel's edge cache may
 // serve them to everyone. Only set on successful responses.
@@ -100,20 +88,14 @@ export const searchPhotos = async (
       per_page: String(per_page),
     });
 
-    const response = await fetch(
-      `${UNSPLASH_API_BASE}/search/photos?${params.toString()}`,
-      {
-        headers: UNSPLASH_HEADERS,
-        signal: AbortSignal.timeout(API_TIMEOUT_MS),
-      }
-    );
+    const response = await unsplashFetch('/search/photos', params);
 
     if (!response.ok) {
       sendUpstreamError(res, response, 'search');
       return;
     }
 
-    const data = await response.json();
+    const data: unknown = await response.json();
     res.setHeader('Cache-Control', PUBLIC_CACHE_CONTROL);
     res.json(data);
   } catch (err) {
@@ -134,20 +116,14 @@ export const getPhoto = async (
     }
     const id = parsedId.data;
 
-    const response = await fetch(
-      `${UNSPLASH_API_BASE}/photos/${encodeURIComponent(id)}`,
-      {
-        headers: UNSPLASH_HEADERS,
-        signal: AbortSignal.timeout(API_TIMEOUT_MS),
-      }
-    );
+    const response = await unsplashFetch(`/photos/${encodeURIComponent(id)}`);
 
     if (!response.ok) {
       sendUpstreamError(res, response, 'get photo');
       return;
     }
 
-    const data = await response.json();
+    const data: unknown = await response.json();
     res.setHeader('Cache-Control', PUBLIC_CACHE_CONTROL);
     res.json(data);
   } catch (err) {
@@ -169,12 +145,8 @@ export const downloadPhoto = async (
     const id = parsedId.data;
 
     // Trigger download tracking as required by Unsplash API guidelines
-    const trackResponse = await fetch(
-      `${UNSPLASH_API_BASE}/photos/${encodeURIComponent(id)}/download`,
-      {
-        headers: UNSPLASH_HEADERS,
-        signal: AbortSignal.timeout(API_TIMEOUT_MS),
-      }
+    const trackResponse = await unsplashFetch(
+      `/photos/${encodeURIComponent(id)}/download`
     );
 
     if (!trackResponse.ok) {
@@ -182,30 +154,22 @@ export const downloadPhoto = async (
       return;
     }
 
-    const trackData = (await trackResponse.json()) as { url: string };
-
-    const imageUrl = trackData.url;
-
-    // Fetch the actual image and send it back as a downloadable file
-    // Not cached: Unsplash requires the tracking call on every download.
-    const imageResponse = await fetch(imageUrl, {
-      signal: AbortSignal.timeout(IMAGE_TIMEOUT_MS),
-    });
-
-    if (!imageResponse.ok) {
-      sendUpstreamError(res, imageResponse, 'fetch image');
+    const parsedTrack = DownloadTrackSchema.safeParse(
+      await trackResponse.json()
+    );
+    if (!parsedTrack.success) {
+      console.error('[unsplash] track download returned an unexpected URL');
+      res.status(502).json({ error: 'Failed to fetch from Unsplash' });
       return;
     }
 
-    // Read the body before setting headers, so a timeout while reading
-    // doesn't leave Content-Disposition on the 504 JSON response.
-    const buffer = await imageResponse.arrayBuffer();
-
-    const contentType =
-      imageResponse.headers.get('content-type') ?? 'image/jpeg';
-    res.setHeader('Content-Type', contentType);
-    res.setHeader('Content-Disposition', `attachment; filename="${id}.jpg"`);
-    res.send(Buffer.from(buffer));
+    // Don't proxy the image itself: originals are often larger than Vercel's
+    // response body limit (~4.5 MB). Hand the browser the CDN URL instead;
+    // imgix's `dl` param makes the CDN serve it as an attachment with this name.
+    // Not cached: Unsplash requires the tracking call on every download.
+    const downloadUrl = new URL(parsedTrack.data.url);
+    downloadUrl.searchParams.set('dl', `${id}.jpg`);
+    res.json({ url: downloadUrl.href });
   } catch (err) {
     handleFetchError(err, res, next, 'download');
   }
