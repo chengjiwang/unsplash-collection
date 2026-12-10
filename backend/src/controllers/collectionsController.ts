@@ -47,6 +47,9 @@ export const getCollections = async (
   }
 
   const collections = await prisma.collection.findMany({
+    // 預設的 query 策略會撈出這些收藏的「全部」圖片再於記憶體截成 3 張，
+    // _count 也會掃整張 collection_images；改用 join 讓 DB 以 LATERAL + LIMIT 在單一查詢完成
+    relationLoadStrategy: 'join',
     where,
     orderBy: { createdAt: 'desc' },
     include: {
