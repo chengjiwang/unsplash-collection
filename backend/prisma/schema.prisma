@@ -32,6 +32,7 @@ model Collection {
   images    CollectionImage[]
 
   @@unique([userId, name])
+  @@index([userId, createdAt(sort: Desc)])
   @@map("collections")
 }
 
@@ -48,5 +49,6 @@ model CollectionImage {
   collection   Collection @relation(fields: [collectionId], references: [id])
 
   @@unique([collectionId, imageId])
+  @@index([collectionId, addedAt(sort: Desc)])
   @@map("collection_images")
 }
