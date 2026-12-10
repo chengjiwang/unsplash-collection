@@ -9,3 +9,8 @@ export const SearchQuerySchema = z.object({
   // Unsplash 的 per_page 上限為 30
   per_page: z.coerce.number().int().min(1).max(30).default(10),
 });
+
+// /photos/:id/download 回傳的原圖網址會直接交給瀏覽器前往，只接受 Unsplash 圖片 CDN
+export const DownloadTrackSchema = z.object({
+  url: z.url({ protocol: /^https$/, hostname: /^images\.unsplash\.com$/ }),
+});

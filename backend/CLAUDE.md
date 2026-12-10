@@ -31,11 +31,11 @@ Each handler is `async (req, res): Promise<void>` with no `try/catch`: Express 5
 
 ## Unsplash proxy
 
-- Every Unsplash API call goes through `unsplashFetch(path, params?)` in `src/lib/unsplash.ts`, which adds the base URL, `Authorization: Client-ID …` / `Accept-Version: v1` headers and the 8 s timeout. Only the original-image fetch in `downloadPhoto` calls `fetch` directly (it hits Unsplash's CDN, not the API). Search defaults to `per_page=10`.
+- Every Unsplash API call goes through `unsplashFetch(path, params?)` in `src/lib/unsplash.ts`, which adds the base URL, `Authorization: Client-ID …` / `Accept-Version: v1` headers and the 8 s timeout. Search defaults to `per_page=10`.
 - Inputs are validated by `schemas/unsplashSchemas.ts` before reaching the upstream URL: `:id` must match `[A-Za-z0-9_-]{1,64}`, `page` ≥ 1, `per_page` 1–30; otherwise 400. Keep `encodeURIComponent` on any param placed in an upstream path.
-- Every upstream `fetch` carries `signal: AbortSignal.timeout(...)`: 8 s for API calls (below the frontend axios 10 s timeout), 30 s for the original-image fetch (the frontend download has no timeout). A `TimeoutError` → `504 { error }` via `handleFetchError`; other errors go to `next(err)`. The timeout also covers reading the body, so the download sets its headers only after `arrayBuffer()` resolves.
+- Every upstream call carries an 8 s `AbortSignal.timeout` (below the frontend axios 10 s timeout). A `TimeoutError` → `504 { error }` via `handleFetchError`; other errors go to `next(err)`.
 - Successful `search` and `photos/:id` responses set `Cache-Control: public, s-maxage=300, stale-while-revalidate=600` for Vercel's edge cache (they don't depend on the user). Set it only on success, never on errors, and never on the download route (Unsplash requires the tracking call on every download).
-- The download route first calls Unsplash's `/photos/:id/download`, which Unsplash's API guidelines require for download tracking. It then fetches the returned URL and sends the bytes back as an attachment, always named `<id>.jpg`.
+- The download route calls Unsplash's `/photos/:id/download` (required by Unsplash's API guidelines for download tracking) and returns `{ url }`: the CDN URL it got back plus imgix's `dl=<id>.jpg` param, so the CDN serves it as an attachment. It never proxies the image bytes, because originals often exceed Vercel's ~4.5 MB response limit; the frontend navigates the browser to `url`. The returned URL is validated by `DownloadTrackSchema` (https + `images.unsplash.com` only, else 502) since the browser follows it.
 
 ## Rate limiting & security headers
 
