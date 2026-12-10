@@ -169,63 +169,54 @@ describe('GET /api/unsplash/photos/:id', () => {
 });
 
 describe('GET /api/unsplash/photos/:id/download', () => {
-  const imageBytes = Buffer.from([0xff, 0xd8, 0xff, 0xe0]);
+  it('呼叫追蹤 API，回傳帶 dl 參數的 CDN 網址，不轉送圖片', async () => {
+    fetchMock.mockResolvedValueOnce(
+      jsonResponse({ url: 'https://images.unsplash.com/photo-abc123?ixid=x' }),
+    );
 
-  it('先呼叫追蹤 API，再下載圖片並以附件回傳', async () => {
-    fetchMock
-      .mockResolvedValueOnce(
-        jsonResponse({ url: 'https://images.unsplash.com/photo-abc123?ixid=x' }),
-      )
-      .mockResolvedValueOnce(
-        new Response(imageBytes, { headers: { 'Content-Type': 'image/png' } }),
-      );
-
-    const res = await api
-      .get('/api/unsplash/photos/abc123/download')
-      .buffer(true)
-      .parse((response, callback) => {
-        const chunks: Buffer[] = [];
-        response.on('data', (chunk: Buffer) => chunks.push(chunk));
-        response.on('end', () => callback(null, Buffer.concat(chunks)));
-      });
+    const res = await api.get('/api/unsplash/photos/abc123/download');
 
     expect(res.status).toBe(200);
-    expect(res.headers['content-type']).toBe('image/png');
-    expect(res.headers['content-disposition']).toBe(
-      'attachment; filename="abc123.jpg"',
-    );
-    expect(res.body).toEqual(imageBytes);
+    expect(res.body).toEqual({
+      url: 'https://images.unsplash.com/photo-abc123?ixid=x&dl=abc123.jpg',
+    });
     // Unsplash 規定每次下載都要觸發追蹤，所以不能被快取
     expect(res.headers['cache-control']).toBeUndefined();
 
+    expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(fetchCall(0).url.href).toBe(
       'https://api.unsplash.com/photos/abc123/download',
     );
-    expect(fetchCall(1).url.href).toBe(
-      'https://images.unsplash.com/photo-abc123?ixid=x',
-    );
   });
 
-  it('追蹤 API 失敗時不下載圖片', async () => {
+  it('追蹤 API 失敗時回對應錯誤', async () => {
     fetchMock.mockResolvedValueOnce(jsonResponse({}, 404));
 
     const res = await api.get('/api/unsplash/photos/abc123/download');
 
     expect(res.status).toBe(404);
-    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(res.body).toEqual({ error: 'Photo not found' });
   });
 
-  it('下載圖片逾時回 504，不帶附件標頭', async () => {
-    fetchMock
-      .mockResolvedValueOnce(
-        jsonResponse({ url: 'https://images.unsplash.com/photo-abc123' }),
-      )
-      .mockRejectedValueOnce(timeoutError());
+  it.each([
+    ['非 Unsplash CDN 網域', { url: 'https://evil.example.com/photo.jpg' }],
+    ['非 https', { url: 'http://images.unsplash.com/photo-abc123' }],
+    ['缺少 url', {}],
+  ])('追蹤 API 回傳不合預期的網址（%s）時回 502', async (_label, body) => {
+    fetchMock.mockResolvedValueOnce(jsonResponse(body));
+
+    const res = await api.get('/api/unsplash/photos/abc123/download');
+
+    expect(res.status).toBe(502);
+    expect(res.body).toEqual({ error: 'Failed to fetch from Unsplash' });
+  });
+
+  it('追蹤 API 逾時回 504', async () => {
+    fetchMock.mockRejectedValueOnce(timeoutError());
 
     const res = await api.get('/api/unsplash/photos/abc123/download');
 
     expect(res.status).toBe(504);
-    expect(res.headers['content-disposition']).toBeUndefined();
   });
 
   it('id 不合法回 400', async () => {
